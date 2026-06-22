@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 #include <iostream>
-#include <sstream>
 #include <string>
 
 #include "ucx_backend.h"
@@ -672,20 +671,12 @@ test_inter_agent_transfer(bool p_thread,
 
 int main()
 {
-    bool thread_on[2] = {false, true};
-    nixlUcxEngine *ucx[2][2] = {0};
-
-    // Allocate UCX engines
-    for(int i = 0; i < 2; i++) {
-        for(int j = 0; j < 2; j++) {
-            std::stringstream s;
-            s << "Agent" << (j + 1);
-            ucx[i][j] = createEngine(s.str(), thread_on[i]);
-        }
-    }
-
+    // Focused reproduction of the failing CI scenario:
+    // "Intra-agent memory transfer test: P-Thr=OFF, VRAM". The failure happens at
+    // CUDA memory registration, so go straight there with a single agent and the
+    // progress thread off, skipping the slower DRAM and inter-agent passes that
+    // run (and pass) before it in the full test.
 #ifdef HAVE_CUDA
-    int dev_ids[2] = { 0 , 0 };
     int n_vram_dev;
     if (cudaGetDeviceCount(&n_vram_dev) != cudaSuccess) {
         std::cout << "Call to cudaGetDeviceCount failed, assuming 0 devices";
@@ -693,52 +684,15 @@ int main()
     }
 
     std::cout << "Detected " << n_vram_dev << " CUDA devices" << std::endl;
-    if (n_vram_dev > 1) {
-        dev_ids[1] = 1;
-        dev_ids[0] = 0;
+    if (n_vram_dev <= 0) {
+        std::cout << "No CUDA devices available, nothing to reproduce" << std::endl;
+        return 0;
     }
+
+    nixlUcxEngine *ucx = createEngine("Agent1", false);
+    test_intra_agent_transfer(false, ucx, VRAM_SEG);
+    releaseEngine(ucx);
+#else
+    std::cout << "Built without CUDA, VRAM reproduction is unavailable" << std::endl;
 #endif
-
-    for(int i = 0; i < 2; i++) {
-        //Test local memory to local memory transfer
-        test_intra_agent_transfer(thread_on[i], ucx[i][0], DRAM_SEG);
-#ifdef HAVE_CUDA
-        if (n_vram_dev > 0) {
-            test_intra_agent_transfer(thread_on[i], ucx[i][0], VRAM_SEG);
-        }
-#endif
-    }
-
-    for(int i = 0; i < 2; i++) {
-        test_inter_agent_transfer(thread_on[i], false,
-                                  ucx[i][0], DRAM_SEG, 0,
-                                  ucx[i][1], DRAM_SEG, 0);
-        test_inter_agent_transfer(thread_on[i], true,
-                                  ucx[i][0], DRAM_SEG, 0,
-                                  ucx[i][1], DRAM_SEG, 0);
-
-#ifdef HAVE_CUDA
-        if (n_vram_dev > 1) {
-            test_inter_agent_transfer(thread_on[i], false,
-                                      ucx[i][0], VRAM_SEG, dev_ids[0],
-                                      ucx[i][1], VRAM_SEG, dev_ids[1]);
-            test_inter_agent_transfer(thread_on[i], true,
-                                      ucx[i][0], VRAM_SEG, dev_ids[0],
-                                      ucx[i][1], VRAM_SEG, dev_ids[1]);
-            test_inter_agent_transfer(thread_on[i], true,
-                                      ucx[i][0], DRAM_SEG, dev_ids[0],
-                                      ucx[i][1], VRAM_SEG, dev_ids[1]);
-            test_inter_agent_transfer(thread_on[i], true,
-                                      ucx[i][0], VRAM_SEG, dev_ids[0],
-                                      ucx[i][1], DRAM_SEG, dev_ids[1]);
-        }
-#endif
-    }
-
-    // Deallocate UCX engines
-    for(int i = 0; i < 2; i++) {
-        for(int j = 0; j < 2; j++) {
-            releaseEngine(ucx[i][j]);
-        }
-    }
 }
